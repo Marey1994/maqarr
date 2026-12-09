@@ -2,6 +2,7 @@
 
 const KEYS_STORE = 'maqarr.keys.v1';
 const CHATS_STORE = 'maqarr.chats.v1';
+const PROXY_STORE = 'maqarr.proxy.v1';
 
 export const PROVIDERS = {
   gemini: {
@@ -49,6 +50,8 @@ export const LIVE = {
   desks: [],
   keys: {},
   chats: {},
+  proxy: '',
+  proxyOk: null,
   busy: {},
   errors: {},
   onChange: null,
@@ -60,6 +63,7 @@ export const LIVE = {
     this.desks = DEFAULT_DESKS.map((d) => ({ ...d }));
     this.keys = readJSON(KEYS_STORE, {});
     this.chats = readJSON(CHATS_STORE, {});
+    this.proxy = readJSON(PROXY_STORE, '') || '';
     return this;
   },
 
@@ -71,9 +75,21 @@ export const LIVE = {
     return this.keys[provider] || null;
   },
 
+  proxyUrl() {
+    return String(this.proxy || '').trim();
+  },
+
+  setProxy(url, ok = null) {
+    this.proxy = String(url || '').trim();
+    this.proxyOk = this.proxy ? ok : null;
+    writeJSON(PROXY_STORE, this.proxy);
+    this.notify();
+  },
+
   isConnected(desk) {
     if (!desk) return false;
-    if (PROVIDERS[desk.provider]?.local) return true;
+    if (desk.provider === 'owner' || PROVIDERS[desk.provider]?.local) return true;
+    if (this.proxyUrl()) return true;
     const k = this.keys[desk.provider];
     return !!(k && k.ok && k.key);
   },
@@ -84,6 +100,10 @@ export const LIVE = {
     if (this.errors[desk.id]) return { key: 'error', text: 'خطأ في المفتاح', color: '#ef5f6b' };
     if (desk.provider === 'owner') return { key: 'owner', text: 'صاحب المكتب', color: '#d4af37' };
     if (PROVIDERS[desk.provider]?.local) return { key: 'local', text: 'معاك', color: '#d4af37' };
+    if (this.proxyUrl()) {
+      if (this.proxyOk === false) return { key: 'error', text: 'وسيط مش شغال', color: '#ef5f6b' };
+      return { key: 'proxied', text: 'متوصل (وسيط)', color: '#3fbf7f' };
+    }
     if (this.isConnected(desk)) return { key: 'connected', text: 'متوصل', color: '#3fbf7f' };
     if (!PROVIDERS[desk.provider]?.browser) return { key: 'unsupported', text: 'مش متوصل', color: '#ef5f6b' };
     return { key: 'idle', text: 'مناح', color: '#f2b544' };
@@ -221,14 +241,33 @@ export const LIVE = {
       this.notify();
       return;
     }
+    const proxy = this.proxyUrl();
+    if (proxy) {
+      this.busy[deskId] = true;
+      delete this.errors[deskId];
+      this.notify();
+      try {
+        const history = this.messages(deskId)
+          .slice(-13, -1)
+          .map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text }));
+        const reply = await this.viaProxy(proxy, desk, [...history, { role: 'user', content: text }]);
+        this.pushMessage(deskId, { role: 'model', text: reply });
+      } catch (e) {
+        this.pushMessage(deskId, { role: 'error', text: String(e.message || e) });
+      } finally {
+        delete this.busy[deskId];
+        this.notify();
+      }
+      return;
+    }
     const k = this.keys[desk.provider];
     if (!k || !k.ok) {
-      this.pushMessage(deskId, { role: 'error', text: 'مكتب ' + desk.name + ' مش متوصل. حط مفتاح من فوق الأول.' });
+      this.pushMessage(deskId, { role: 'error', text: 'مكتب ' + desk.name + ' مش متوصل. حط مفتاح أو عنوان وسيط من فوق الأول.' });
       this.notify();
       return;
     }
     if (!provider.browser) {
-      this.pushMessage(deskId, { role: 'error', text: 'المزوّد ده مش بيسمح بالاتصال من المتصفح، فالمفتاح لوحده مش كفاية — محتاج سيرفر وسيط.' });
+      this.pushMessage(deskId, { role: 'error', text: 'المزوّد ده مش بيسمح بالاتصال من المتصفح، فالمفتاح لوحده مش كفاية — حط عنوان وسيط فوق.' });
       this.notify();
       return;
     }
@@ -257,6 +296,45 @@ export const LIVE = {
     }
   },
 
+  async viaProxy(proxy, desk, messages) {
+    let res;
+    try {
+      res = await fetch(proxy, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: desk.provider,
+          model: (this.keys[desk.provider] && this.keys[desk.provider].model) || '',
+          messages,
+        }),
+      });
+    } catch (e) {
+      throw new Error('مش قادر أوصل للوسيط — اتأكد من اللينك (' + (e.message || 'فشل الشبكة') + ')');
+    }
+    const raw = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(raw);
+    } catch (e) {
+      data = null;
+    }
+    if (!data) throw new Error('الوسيط رجّع رد مش JSON (HTTP ' + res.status + ')');
+    if (!data.ok) throw new Error('الوسيط رفض الطلب: ' + String(data.error || 'HTTP ' + res.status));
+    if (!data.text) throw new Error('الوسيط رجّع ok من غير نص');
+    return String(data.text);
+  },
+
+  async checkProxy(proxy) {
+    try {
+      const res = await fetch(proxy, { method: 'GET' });
+      const data = await res.json();
+      if (!data || data.ok !== true) return { ok: false, error: 'الوسيط رد بشكل غريب (HTTP ' + res.status + ')' };
+      return { ok: true, providers: data.providers || {} };
+    } catch (e) {
+      return { ok: false, error: 'مش قادر أوصل للوسيط: ' + (e.message || 'فشل الشبكة') };
+    }
+  },
+
   localReply(desk) {
     const s = this.summary ? this.summary() : null;
     if (desk && desk.provider === 'owner') return 'ده مكتبك يا مرعي — منه بتدير كل حاجة: لوحة اليوم، المهام، والفريق.';
@@ -275,6 +353,7 @@ export function openDeskChat(deskId) {
   const provider = PROVIDERS[desk.provider];
   const st = LIVE.status(desk);
   const key = LIVE.keyState(desk.provider);
+  const proxyNow = LIVE.proxyUrl();
 
   root.innerHTML = `
     <div class="drawer-backdrop" data-drawer-close></div>
@@ -288,23 +367,32 @@ export function openDeskChat(deskId) {
         <button class="icon-btn" data-drawer-close type="button" aria-label="إغلاق">✕</button>
       </header>
 
-      ${provider.local
-        ? `<div class="drawer-note">أنا ليلى، مساعدتك. التطبيق ده نسخة مكتب للعرض — الشات الحقيقي معايا على واتساب. المكاتب التانية هنا مساعدين بمفاتيح بتتخزن في متصفحك.</div>`
-        : provider.browser
-          ? `<div class="key-box" id="keyBox">
-              <div class="key-title">مفتاح ${provider.label}</div>
-              <p class="key-hint">${provider.keyHint || ''} · بيتخزن في متصفحك بس (localStorage) ومش بيتبعت لأي مكان غير ${provider.label}، ومش موجود في الكود ولا في الريبو.</p>
-              <div class="key-row">
-                <input id="keyInput" type="password" dir="ltr" placeholder="AIza..." autocomplete="off" spellcheck="false" />
-                <button class="btn primary" id="keySave" type="button">تحقّق واحفظ</button>
-              </div>
-              <div class="key-msg" id="keyMsg">${key && key.ok ? 'متوصل بموديل ' + key.model : key && key.error ? key.error : 'لسه مفيش مفتاح — المكتب شكله حلو بس مش بيرد.'}</div>
-              <div class="key-actions">
-                <a class="btn ghost small" href="${provider.keyUrl}" target="_blank" rel="noopener">هات مفتاح مجاني</a>
-                ${key ? '<button class="btn ghost small danger" id="keyDrop" type="button">امسح المفتاح</button>' : ''}
-              </div>
-            </div>`
-          : `<div class="drawer-note">${provider.label} مش بيسمح بالاتصال المباشر من المتصفح، فالمفتاح لوحده مش كفاية. عشان يرد فعلاً محتاج سيرفر وسيط — سيبها كده لحد ما نبنيها.</div>`}
+      ${provider.local || desk.provider === 'owner'
+        ? `<div class="drawer-note">أنا ليلى، مساعدتك. التطبيق ده نسخة مكتب للعرض — الشات الحقيقي معايا على واتساب. المكاتب التانية هنا مساعدين بمفاتيح أو بوسيط.</div>`
+        : `<div class="key-box" id="proxyBox">
+            <div class="key-title">عنوان الوسيط (اختياري)</div>
+            <p class="key-hint">لو حطيت لينك الـWorker، الشات هيبعتله والمفتاح يفضل على السيرفر (مش في الصفحة). سيبها فاضية لو عايز المفتاح هنا مباشرة.</p>
+            <div class="key-row">
+              <input id="proxyInput" dir="ltr" placeholder="https://maqarr-proxy.example.workers.dev" value="${escapeHtml(proxyNow)}" autocomplete="off" spellcheck="false" />
+              <button class="btn primary" id="proxySave" type="button">احفظ العنوان</button>
+            </div>
+            <div class="key-msg" id="proxyMsg">${proxyNow ? 'الوسيط متظبط — الرسائل بتروح له.' : 'مفيش وسيط: الشات بيكلم المزود مباشرة.'}</div>
+          </div>
+          ${provider.browser
+            ? `<div class="key-box" id="keyBox">
+                <div class="key-title">مفتاح ${provider.label} (بديل الوسيط)</div>
+                <p class="key-hint">${provider.keyHint || ''} · بيتخزن في متصفحك بس (localStorage) ومش بيتبعت لأي مكان غير ${provider.label}، ومش موجود في الكود ولا في الريبو.</p>
+                <div class="key-row">
+                  <input id="keyInput" type="password" dir="ltr" placeholder="AIza..." autocomplete="off" spellcheck="false" />
+                  <button class="btn primary" id="keySave" type="button">تحقّق واحفظ</button>
+                </div>
+                <div class="key-msg" id="keyMsg">${key && key.ok ? 'متوصل بموديل ' + key.model : key && key.error ? key.error : 'لسه مفيش مفتاح — المكتب شكله حلو بس مش بيرد.'}</div>
+                <div class="key-actions">
+                  <a class="btn ghost small" href="${provider.keyUrl}" target="_blank" rel="noopener">هات مفتاح مجاني</a>
+                  ${key ? '<button class="btn ghost small danger" id="keyDrop" type="button">امسح المفتاح</button>' : ''}
+                </div>
+              </div>`
+            : `<div class="drawer-note">${provider.label} مش بيسمح بالاتصال المباشر من المتصفح. حط عنوان الوسيط فوق، وهو اللي هيكلمه بالمفتاح اللي على السيرفر.</div>`}`}
 
       <div class="chat-log" id="chatLog"></div>
 
@@ -341,6 +429,45 @@ export function openDeskChat(deskId) {
     paint();
     if (LIVE.desk(deskId) && !LIVE.isConnected(LIVE.desk(deskId)) && provider.browser) openDeskChat(deskId);
   });
+
+  const proxySave = root.querySelector('#proxySave');
+  if (proxySave) {
+    proxySave.addEventListener('click', async () => {
+      const input = root.querySelector('#proxyInput');
+      const msg = root.querySelector('#proxyMsg');
+      const url = input.value.trim();
+      LIVE.setProxy(url);
+      if (!url) {
+        msg.textContent = 'اتشال الوسيط — الشات بيكلم المزود مباشرة.';
+        openDeskChat(deskId);
+        return;
+      }
+      proxySave.disabled = true;
+      proxySave.textContent = 'بيختبر…';
+      msg.textContent = 'بنجرب نوصل للوسيط…';
+      const r = await LIVE.checkProxy(url);
+      proxySave.disabled = false;
+      proxySave.textContent = 'احفظ العنوان';
+      if (r.ok) {
+        LIVE.setProxy(url, true);
+        const list = Object.keys(r.providers).map((k) => k + (r.providers[k] ? ' ✓' : ' ✗')).join(' · ');
+        msg.textContent = 'الوسيط شغال. مزودين متظبطين عليه: ' + (list || 'مفيش');
+        msg.classList.remove('bad');
+      } else {
+        LIVE.setProxy(url, false);
+        msg.textContent = 'الوسيط مش شغال: ' + r.error + '. اتأكد إن اللينك صح (بيبدأ بـ https:// ومفيش زيادة في آخره) وإن الـ Worker متنشر.';
+        msg.classList.add('bad');
+      }
+      const stEl = root.querySelector('#drawerStatus');
+      if (stEl) stEl.textContent = LIVE.status(desk).text;
+      const txt = root.querySelector('#chatText');
+      const sendBtn = root.querySelector('#chatForm button');
+      if (LIVE.isConnected(desk)) {
+        if (txt) txt.disabled = false;
+        if (sendBtn) sendBtn.disabled = false;
+      }
+    });
+  }
 
   const saveBtn = root.querySelector('#keySave');
   if (saveBtn) {
