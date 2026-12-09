@@ -959,6 +959,7 @@ function set2D(on) {
   use2d = on;
   localStorage.setItem(VIEW2D_KEY, on ? '1' : '0');
   $('#office2d').classList.toggle('hidden', !on);
+  $('#navChips').classList.toggle('hidden', on);
   $('#scene3d').classList.toggle('hidden', on);
   $('#labels').classList.toggle('hidden', on);
   $('#toggle2d').textContent = on ? 'عرض 3D' : 'عرض 2D';
