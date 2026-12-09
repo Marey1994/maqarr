@@ -369,7 +369,9 @@ table.leads tr:hover td { background: #131a22; }
   .office-hint { font-size: 11px; padding: 0 10px; }
   .chip-row { max-width: 100%; }
   .office-toolbar { top: 8px; inset-inline: 8px; }
-  .office2d { padding: 56px 10px 24px; }
+  .office2d { padding: 52px 10px 24px; }
+  .save-state { display: none; }
+  .brand-sub { margin-top: 0; }
   .modal { max-height: 92vh; }
   .two { grid-template-columns: 1fr; }
   .team-grid { grid-template-columns: 1fr; }
