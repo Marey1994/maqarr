@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e1116" />
+  <title>مقر العمل — مكتب افتراضي 3D</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" id="brandLogo">م</div>
+        <div class="brand-text">
+          <h1 id="officeName">مقر العمل</h1>
+          <div class="brand-sub">
+            <span id="demoBadge" class="badge demo">بيانات تجريبية</span>
+            <span id="saveState" class="save-state">محفوظ محليًا</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="tabs" id="tabs" aria-label="أقسام التطبيق">
+        <button class="tab active" data-view="office">المقر 3D</button>
+        <button class="tab" data-view="tasks">لوحة المهام</button>
+        <button class="tab" data-view="team">الفريق</button>
+        <button class="tab" id="leadsTab" data-view="leads">العملاء المحتملون</button>
+        <button class="tab" data-view="settings" data-owner-only="1">الإعدادات</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="todayBtn" class="btn ghost small" type="button">لوحة اليوم <span id="todayCount" class="pill">0</span></button>
+        <label class="role-wrap">
+          <span>أدخل كـ</span>
+          <select id="roleSelect" aria-label="نوع المستخدم">
+            <option value="owner">المالك</option>
+            <option value="team">فريق</option>
+            <option value="client">عميل</option>
+          </select>
+        </label>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="view active" id="view-office">
+        <div class="office-shell">
+          <div id="scene3d" class="scene3d"></div>
+          <div id="labels" class="labels" aria-hidden="true"></div>
+          <div class="office-toolbar">
+            <div class="chip-row" id="navChips"></div>
+            <button id="toggle2d" class="btn ghost small" type="button">عرض 2D</button>
+          </div>
+          <div class="office-hint" id="officeHint">اسحب للدوران · عجلة الماوس للتقريب · اضغط على أي شخص أو قسم لفتح تفاصيله</div>
+          <div id="office2d" class="office2d hidden"></div>
+        </div>
+      </section>
+
+      <section class="view" id="view-tasks">
+        <div class="view-head">
+          <div>
+            <h2 id="tasksTitle">لوحة المهام</h2>
+            <p class="muted" id="taskSummary"></p>
+          </div>
+          <div class="view-head-actions">
+            <button class="btn primary" id="newTaskBtn" type="button">مهمة جديدة</button>
+          </div>
+        </div>
+        <div class="board" id="board"></div>
+      </section>
+
+      <section class="view" id="view-team">
+        <div class="view-head">
+          <div>
+            <h2>الفريق</h2>
+            <p class="muted">اضغط على أي شخص لعرض مهامه وتفاصيله.</p>
+          </div>
+          <div class="view-head-actions">
+            <button class="btn primary" id="newPersonBtn" type="button">إضافة عضو</button>
+          </div>
+        </div>
+        <div class="team-grid" id="teamGrid"></div>
+        <p class="note">الفرق بين الأنواع: <b>موظف حقيقي</b> له حساب · <b>شخصية عرض</b> تجريبية للشكل فقط · <b>مساعد AI</b> لا يُعرض كمنفّذ إلا إذا كان متصلًا فعليًا.</p>
+      </section>
+
+      <section class="view" id="view-leads">
+        <div class="view-head">
+          <div>
+            <h2>العملاء المحتملون</h2>
+            <p class="muted">المرحلة، آخر تواصل، الإجراء التالي وموعده.</p>
+          </div>
+          <div class="view-head-actions">
+            <button class="btn primary" id="newLeadBtn" type="button">عميل محتمل جديد</button>
+          </div>
+        </div>
+        <div class="leads-wrap" id="leadsWrap"></div>
+      </section>
+
+      <section class="view" id="view-settings">
+        <div class="view-head">
+          <div>
+            <h2>الإعدادات</h2>
+            <p class="muted">كل التعديلات محفوظة في هذا المتصفح فقط.</p>
+          </div>
+        </div>
+        <div class="settings" id="settingsBody"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
